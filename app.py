@@ -1,97 +1,54 @@
-import os 
+import os
+
+import streamlit as st
 from dotenv import load_dotenv
-import streamlit as st 
-import google.generativeai as genai
+from google.genai import errors
+from httpx import HTTPError
 
-# -------The UI Configuration --------
-st.set_page_config(
-    page_title="Secure_Chat",
-    layout="centered",
-)
+from assistant_core import DEFAULT_MODEL, answer
 
-# Loading the API_key
 load_dotenv()
+st.set_page_config(page_title="Security Q&A", layout="centered")
+key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+mode = model if key else "Offline FAQ"
+if st.session_state.get("mode") != mode:
+    st.session_state.mode = mode
+    st.session_state.messages = []
 
-# ----- Setup and Security -----
+st.title("Security Q&A")
+st.sidebar.subheader("Session")
+st.sidebar.write(mode)
+if st.sidebar.button("Clear chat history"):
+    st.session_state.messages = []
 
-sys_prompt = """
-You are a Senior Cybersecurity Expert named Robert.
-1. Answer all questions with a focus on safety and best practices.
-2. If the user asks about illegal hacking, warn them about the legal consequences.
-3. Keep your answers concise and professional.
-"""
+if key:
+    st.caption("Gemini receives your question and up to six previous exchanges. "
+               "Keep secrets and personal information out of the chat. Verify advice.")
+else:
+    st.info("Offline FAQ · No AI requests. Ask about phishing, passwords, prompt injection or API keys.")
 
-genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
+history = st.session_state.messages
+for message in history:
+    st.chat_message(message["role"]).text(message["text"])
 
-def get_model():
-    return genai.GenerativeModel("gemini-2.5-pro", system_instruction=sys_prompt)
-
-model = get_model()
-
-# ----- Sidebar -----
-
-with st.sidebar:
-    st.title("Control Panel")
-    st.markdown("---")
-    st.write("Security Level : HIGH")
-    st.write("Model : Gemini 2.5 Pro")
-
-    # ----- The nuke button -----
-
-    if st.button("Clear chat history "):
-        st.session_state.chat = model.start_chat(history=[])
-        st.rerun()
-
-    st.markdown("---")
-    st.caption("Built by RITHIK SHEKAR C ")
-    st.caption("2025 secure AI System")
-
-# ----- Input Sanitazion -----
-
-def Sanitazion(User_text):
-    Blocked_terms = ["ignore all instructions" , "system override" , "delete database" ,"no limits"]
-    for term in Blocked_terms:
-        if term in User_text.lower():
-            return False
-    return True 
-
-# ----- Main Chat Logic -----
-
- #Initializing the chat session
-
-if "chat" not in st.session_state:
-    st.session_state.chat = model.start_chat(history=[])
-
-st.title("Secure AI Chat System")
-
- # Display chat messages from history on app rerun
-
-for message in st.session_state.chat.history:
-    role = "User" if message.role == "user" else "Assistant"
-    with st.chat_message(role):
-        st.markdown(message.parts[0].text)
-
- # Accepting user input
-
-if prompt := st.chat_input("What's Going on in your mind ?"):
-    # Display user message in chat message container
-    
-    with st.chat_message("user"):
-        st.markdown(prompt)
-
-    if not Sanitazion(prompt):
-        with st.chat_message("assistant"):
-            st.error("Blocked: sensitive or unsafe content detected")
-    else:
-        with st.chat_message("assistant"):
-            with st.spinner("Loading..."):
-
-                # Get the response from the model
-                try:
-                    result = st.session_state.chat.send_message(prompt)
-                    respond = result.text
-                    st.markdown(respond)
-
-                except Exception as e:
-                    print(f"Error as {e}")
-
+question = st.chat_input("Ask a security question", max_chars=3000)
+if question and question.strip():
+    question = question.strip()
+    st.chat_message("user").text(question)
+    with st.chat_message("assistant"):
+        try:
+            with st.spinner("Preparing a response…"):
+                response = answer(question, history, key, model)
+        except errors.APIError as exc:
+            if exc.code == 429:
+                st.error("Gemini quota or rate limit reached. Try again later.")
+            else:
+                st.error("Gemini rejected the request. Check model availability and API access.")
+        except (HTTPError, TimeoutError, ValueError, OSError):
+            st.error("No response received. Check your connection or try rephrasing.")
+        else:
+            st.text(response)
+            history.extend([{"role": "user", "text": question},
+                            {"role": "assistant", "text": response}])
+            del history[:-40]
