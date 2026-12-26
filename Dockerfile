@@ -4,7 +4,7 @@ COPY requirements.txt .
 RUN --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
     pip install --no-cache-dir -r requirements.txt && useradd --create-home chatbot
-COPY app.py assistant_core.py ./
+COPY --chmod=0644 app.py assistant_core.py ./
 USER chatbot
 ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 EXPOSE 8501
